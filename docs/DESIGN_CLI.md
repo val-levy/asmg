@@ -24,7 +24,7 @@ Everything else is a **client** of that API and holds no logic of its own: `asmg
 
 - `asmg serve` starts the orchestrator (`start|stop|status|restart`). One per user, state in `~/.asmg`.
 - Loaded nodes live in this process, so the memory budget and eviction policy have one owner.
-- **VAL: autostart.** Recommended: any client command starts the server if it isn't running and it exits after an idle timeout (like Docker/Ollama's app). Alternative: explicit `asmg serve` only.
+- **Autostart (decided).** Any client command starts the server if it isn't running, and it exits after an idle timeout (default 15 min, `ASMG_IDLE` seconds to change). `asmg serve` still starts/stops it explicitly.
 - Rust port later replaces the server behind the same API; clients don't change.
 
 ## 3. API (v1, JSON over HTTP, streaming via server-sent events)
@@ -47,7 +47,7 @@ Nodes only **propose** (text/diffs). The **client** shows them, asks permission 
 ## 4. Transport and safety
 
 - Default: a Unix socket at `~/.asmg/asmg.sock`, mode 0600. No network port.
-- **VAL: TCP.** Optional `--listen 127.0.0.1:PORT` with a bearer token from `~/.asmg/config.toml`, for tools that can't use a socket. Never bind a non-loopback address.
+- **TCP (decided: not in v1).** Socket only. The MCP shim is a stdio process that talks to the socket, so Claude Code needs no port. If a tool ever needs one: loopback only, with a bearer token.
 - Requests naming a path (probe) are restricted to what the client sends; the probed repo stays untrusted (existing probe hardening).
 - Server framework: stdlib (`http.server`, threading) first; swap only if it can't stream well.
 
@@ -76,9 +76,9 @@ All inference goes through `Backend`. New: `OllamaBackend` and `LlamaCppBackend`
 4. `plan` / `run` with streaming, router and scheduler wired in.
 5. Backends: Ollama, llama.cpp.
 6. `asmg tui` as a client.
-7. Shims: OpenAI-compatible endpoint, then `asmg mcp`.
+7. Shims: `asmg mcp` first (decided), then the OpenAI-compatible endpoint.
 
 ## 8. Open items
 
-- **VAL:** autostart (§2), TCP + token (§4), shim order (§7: OpenAI-compatible first, or MCP first).
+- Decided by Val: autostart, no TCP in v1, MCP shim first.
 - Coordinate with the session that owns `cli.py`, `shell.py`, `router.py`, `scheduler.py`: `shell.py` becomes the TUI client, `cli.py` gets the new command tree.
