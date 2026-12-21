@@ -1,9 +1,9 @@
 #!/bin/bash
 # Submit on Talapas:  sbatch experiments/probe_data/train.sbatch
-# FILL IN the two placeholders below from your Talapas account (I don't know your account or partition names):
+# FILL IN --account (distopialab or intelligent_futures_lab) and the module line below. No < > brackets.
 #SBATCH --account=YOUR_ACCOUNT
-#SBATCH --partition=YOUR_GPU_PARTITION
-#SBATCH --gres=gpu:1
+#SBATCH --partition=gpu
+#SBATCH --gres=gpu:nvidia_a100_80gb_pcie:1   # the full 80GB card; plain gpu:1 can hand out a 10GB MIG slice
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --time=06:00:00
