@@ -16,12 +16,13 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from asmg.backend import ROOT, Backend, OpenRouterBackend
+from asmg.backend import Backend, OpenRouterBackend
+from asmg.home import asmg_home, ensure_home, logs_dir
 from asmg.probe import (DEFAULT_MODEL, KEY_CHARS, KEY_NAMES, REPLY_FORMAT, RULES, SAMPLE_CHARS, _LOG_LOCK, _churn,
                         _dir_of, _evenly, _is_noise, _spread_by_share, parse_capabilities, read_texts, verify)
 
 CHUNK_VERSION = "1"
-LOG_PATH = ROOT / "data" / "probe" / "chunks.jsonl"  # gitignored, like probes.jsonl
+LOG_PATH = logs_dir() / "probe" / "chunks.jsonl"
 MAX_CHUNKS = 8          # biggest directories get a chunk each; the rest share one "(other)" chunk
 MAX_CHUNK_FILES = 60    # file names listed per chunk
 MAX_CHUNK_KEYS, MAX_CHUNK_SAMPLES = 3, 7   # a chunk prompt is then ~20k chars, about 5k tokens
@@ -174,6 +175,8 @@ def chunk_probe(root: str | Path, backend: Backend, model: str = DEFAULT_MODEL, 
                  "kept": [asdict(x) for x in final], "dropped": len(raw) - len(final), "cost": reply.cost,
                  "seconds": reply.seconds})
     if log_path:
+        if log_path.is_relative_to(asmg_home()):
+            ensure_home()
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with _LOG_LOCK, open(log_path, "a") as f:
             f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)

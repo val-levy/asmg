@@ -126,10 +126,12 @@ asmg/                 the package: graph, backend (inference boundary), probe, h
 tests/                python3 -m unittest discover -s tests -t .
 experiments/          one folder per experiment (distill_cost, probe_pilot)
 docs/                 SPEC.md, PROBE_FINDINGS.md (measurements and decisions)
-data/                 runtime data, gitignored (probe logs)
+~/.asmg/              runtime data outside the repo (probe logs, library, db)
 ```
 
-Probe a repo (key is read from `OPENROUTER_API_KEY`, in the shell or `.env`):
+Install (Python 3.12+): `pip install -e .` (add `'.[mlx]'` on a Mac for local inference). This gives the `asmg` command; `asmg probe` and `asmg harvest` match the `python3 -m` forms below. State lives in `~/.asmg` (override with `ASMG_HOME`).
+
+Probe a repo (key is read from `OPENROUTER_API_KEY`, else `api_key_env` / `api_key` in `~/.asmg/config.toml`, else a repo `.env` for dev):
 
 ```bash
 python3 -m asmg.probe <repo> --dry-run     # size of the prompt, sends nothing

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asmg"
+version = "0.0.1"
+description = "Adaptive Specialized Model Graph"
+requires-python = ">=3.12"
+dependencies = ["rich", "prompt_toolkit"]
+
+[project.optional-dependencies]
+mlx = ["mlx-lm"]
+
+[project.scripts]
+asmg = "asmg.cli:main"
+
+[tool.setuptools]
+packages = ["asmg"]

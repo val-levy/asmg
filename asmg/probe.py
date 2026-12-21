@@ -21,11 +21,22 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from asmg.backend import ROOT, Backend, OpenRouterBackend
+from asmg.backend import Backend, OpenRouterBackend
+from asmg.home import asmg_home, ensure_home, logs_dir
 
 LANGS = {".py": "python", ".rs": "rust", ".js": "javascript", ".ts": "typescript",
          ".go": "go", ".java": "java", ".c": "c", ".h": "c", ".cpp": "cpp",
          ".md": "markdown", ".toml": "toml", ".json": "json", ".yaml": "yaml", ".yml": "yaml"}
+# Never read, list or send to a model: credentials a probed directory may hold. ponytail: name patterns, not a scanner.
+SECRET_DIRS = {".aws", ".ssh", ".gnupg", ".kube", ".docker", ".azure", ".config"}
+SECRET_NAME = re.compile(r"\.env.*|\.netrc|_netrc|\.npmrc|\.pypirc|\.git-credentials|id_[a-z0-9]+|.*\.(pem|key|p12|pfx|jks|keystore|kdbx)"
+                         r"|credentials?(\.\w+)?|secrets?\.\w+|authorized_keys|known_hosts", re.I)
+
+
+def is_secret(rel: Path) -> bool:
+    return bool(SECRET_DIRS & set(rel.parts[:-1])) or bool(SECRET_NAME.fullmatch(rel.name))
+
+
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "target", "dist", "build"}
 
 
@@ -187,11 +198,11 @@ def score_capabilities(facts: RepoFacts) -> list[Capability]:
 
 # ---------- LLM probe ----------
 
-DEFAULT_MODEL = "anthropic/claude-haiku-5.5"  # ~20x cheaper than sonnet-5.5
+DEFAULT_MODEL = "openai/gpt-oss-120b"  # Apache-2.0 teacher used for the 500-repo labels; about $0.0045/repo
 # Bump by hand whenever census or prompt logic changes. Rows from different versions are not
 # comparable training data. template_hash (auto) catches prompt edits you forget to bump for.
 PROBE_VERSION = "4"  # 3 = + git churn signal, 4 = + distillable score
-LOG_PATH = ROOT / "data" / "probe" / "probes.jsonl"  # gitignored: holds excerpts of the probed environment
+LOG_PATH = logs_dir() / "probe" / "probes.jsonl"  # holds excerpts of the probed environment
 SEED_HINTS = ["code generation", "refactoring", "test writing", "docstrings/docs", "code review",
               "explanation", "data extraction", "config/ops"]
 MAX_TREE, MAX_KEY, MAX_SAMPLE = 300, 12, 25   # entries / files / files
@@ -252,6 +263,8 @@ def read_texts(root: Path) -> dict[str, str]:
     """rel path -> first PREFIX_BYTES of every readable text file in the repo."""
     texts = {}
     for p in _tracked_files(root):
+        if is_secret(p.relative_to(root)):
+            continue
         if p.is_symlink() or p.stat().st_size > MAX_FILE_BYTES:  # untrusted repos: never follow links out
             continue
         try:
@@ -408,6 +421,8 @@ def probe(root: str | Path, backend: Backend, model: str = DEFAULT_MODEL,
     if not caps:  # never log an empty label: it would train the student to output nothing
         raise RuntimeError(f"no valid capabilities (raw={len(raw)}, reply={reply.text[:120]!r})")
     if log_path:  # one row per probe session = one (input, teacher output) training example
+        if log_path.is_relative_to(asmg_home()):
+            ensure_home()
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with _LOG_LOCK, open(log_path, "a") as f:
             f.write(json.dumps({"ts": time.time(), "probe_version": PROBE_VERSION, "template_hash": template_hash(),
