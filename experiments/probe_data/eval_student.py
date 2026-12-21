@@ -1,6 +1,9 @@
 """Score the local student against Haiku on the held-out test repos.
 
-    python3 experiments/probe_data/eval_student.py <mlx model dir or HF id> [--limit N] [--name tag]
+    python3 experiments/probe_data/eval_student.py <mlx model dir or HF id> [--adapter DIR] [--limit N] [--name tag]
+
+(a) merged model:   eval_student.py out/probe-student/merged-4bit --name merged
+(b) base + adapter: eval_student.py mlx-community/Qwen2.5-1.5B-Instruct-4bit --adapter out/probe-student/adapter-mlx --name adapter
 
 For each test repo the student runs the real pipeline: one generation per directory chunk, then one merge
 generation over ITS OWN chunk outputs. The final list is compared with Haiku's merged label for the same repo
@@ -46,11 +49,12 @@ def student_probe(model, tok, chunks):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model")
+    ap.add_argument("--adapter", default=None, help="mlx-format adapter dir (asmg.adapter_convert), applied on top of MODEL")
     ap.add_argument("--limit", type=int, default=0, help="only the first N test repos (0 = all)")
     ap.add_argument("--name", default="student")
     a = ap.parse_args()
     from mlx_lm import load
-    model, tok = load(a.model)
+    model, tok = load(a.model, adapter_path=a.adapter)
     rows = [json.loads(l) for l in LOG.read_text().splitlines() if l.strip()]
     rows = [r for r in rows if r["model"] == "anthropic/claude-haiku-5.5"]
     test = json.loads(SPLIT.read_text())["test"]
