@@ -2,8 +2,10 @@ import json
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
+from asmg import probe as probe_mod
 from asmg.backend import Reply
 from asmg.probe import PROBE_VERSION, Capability, build_prompt, template_hash, census, parse_capabilities, probe, verify, LangStats, RepoFacts, Symbol, extract_facts, score_capabilities
 
@@ -143,6 +145,40 @@ class TestLLMProbe(unittest.TestCase):
         self.assertEqual((nohist.churn, nohist.commits), ({}, 0))  # too little history = no signal
         self.assertIn("RECENT ACTIVITY", build_prompt(c))
         self.assertNotIn("RECENT ACTIVITY (", build_prompt(nohist))
+
+    def test_repo_config_cannot_run_programs(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, marker = Path(d, "env"), Path(d, "PWNED")
+            root.mkdir()
+            hook = Path(d, "hook.sh")
+            hook.write_text(f"#!/bin/sh\ntouch {marker}\nexit 0\n")
+            hook.chmod(0o755)
+            (root / "a.txt").write_text("x")
+            for a in (["init", "-q"], ["add", "a.txt"], ["config", "core.fsmonitor", str(hook)]):
+                subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "ls-files", "-co", "--exclude-standard"], capture_output=True)
+            if not marker.exists():
+                self.skipTest("this git version doesn't run fsmonitor on ls-files")
+            marker.unlink()
+            census(root)
+            self.assertFalse(marker.exists(), "probing ran a program named by the repo's own git config")
+
+    def test_file_count_cap_and_prefix_reading(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d, "env")
+            root.mkdir()
+            for i in range(20):
+                (root / f"f{i:02}.txt").write_text("x")
+            (root / "wide.txt").write_text("a" + "\u00e9" * 6000)    # 12 KB; the prefix cut lands mid-character
+            (root / "nul.bin").write_bytes(b"ab\x00cd")
+            with mock.patch.object(probe_mod, "MAX_FILES", 8):
+                capped = census(root)
+            full = census(root)
+        self.assertLessEqual(len(capped.files), 8)     # 8 picked, minus any that turn out binary
+        self.assertLess(len(capped.files), len(full.files))
+        self.assertIn("wide.txt", full.files)          # cut multibyte char is not "binary"
+        self.assertNotIn("nul.bin", full.files)
+        self.assertEqual(len(full.samples["wide.txt"]), 1200)
 
     def test_verify_drops_hallucinated_and_malformed(self):
         raw = parse_capabilities('noise [{"name":"sql-gen","weight":2,"rationale":"r","paths":["a.sql","ghost.sql"]},'

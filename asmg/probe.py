@@ -10,8 +10,10 @@ CLI: python3 -m asmg.probe <repo> [--model ID] [--dry-run] [--static [--facts]]
 """
 import argparse
 import ast
+import codecs
 import hashlib
 import json
+import os
 import re
 import subprocess
 import threading
@@ -63,15 +65,25 @@ class Capability:
     distill_reason: str = ""
 
 
+def _git(root: Path, *args: str) -> str:
+    """Run git on a directory we don't trust. The probed repo's own config can name programs git
+    will run (core.fsmonitor runs on `ls-files -o`), so override it and ignore user/system config."""
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"}
+    cmd = ["git", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", "-c", "core.pager=cat",
+           "-C", str(root), *args]
+    return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=60, env=env).stdout
+
+
 def _tracked_files(root: Path):
-    """git-tracked files if root is a repo (respects .gitignore); else walk."""
+    """git-tracked files if root is a repo (respects .gitignore); else walk. Capped at MAX_FILES,
+    spread across the whole list, so a huge repo can't exhaust memory."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "ls-files", "-co", "--exclude-standard"],
-                             capture_output=True, text=True, check=True).stdout
-        paths = [root / p for p in out.splitlines()]
-    except (subprocess.CalledProcessError, FileNotFoundError):
+        paths = [root / p for p in _git(root, "ls-files", "-co", "--exclude-standard").splitlines()]
+    except (subprocess.SubprocessError, FileNotFoundError):
         paths = [p for p in root.rglob("*") if p.is_file()]
-    return sorted(p for p in paths if p.is_file() and not SKIP_DIRS & set(p.relative_to(root).parts))
+    files = sorted(p for p in paths if p.is_file() and not SKIP_DIRS & set(p.relative_to(root).parts))
+    return _evenly(files, MAX_FILES)
 
 
 def _python_symbols(rel: str, tree: ast.AST, facts: RepoFacts):
@@ -101,7 +113,7 @@ def extract_facts(root: str | Path) -> RepoFacts:
     facts = RepoFacts(root=str(root))
     for path in _tracked_files(root):
         lang = LANGS.get(path.suffix)
-        if not lang:
+        if not lang or path.is_symlink() or path.stat().st_size > MAX_FILE_BYTES:
             continue
         rel = str(path.relative_to(root))
         try:
@@ -176,6 +188,8 @@ SEED_HINTS = ["code generation", "refactoring", "test writing", "docstrings/docs
 MAX_TREE, MAX_KEY, MAX_SAMPLE = 300, 12, 25   # entries / files / files
 KEY_CHARS, SAMPLE_CHARS = 2000, 1200
 MAX_FILE_BYTES = 1_000_000
+MAX_FILES = 10_000      # files considered per environment
+PREFIX_BYTES = 8192     # only this much of each file is kept (excerpts are at most 2000 chars)
 MAX_DIRS = 80
 CHURN_COMMITS, MIN_CHURN_COMMITS, MAX_HOT = 200, 10, 15
 NOISE_SUFFIXES = {".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".lock", ".plist", ".iml",
@@ -208,9 +222,11 @@ def census(root: str | Path) -> Census:
         if p.is_symlink() or p.stat().st_size > MAX_FILE_BYTES:  # untrusted repos: never follow links out
             continue
         try:
-            texts[str(p.relative_to(root))] = p.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
+            text = _read_prefix(p)
+        except OSError:
             continue
+        if text is not None:
+            texts[str(p.relative_to(root))] = text
     exts: dict[str, int] = {}
     for rel in texts:
         e = Path(rel).suffix or Path(rel).name
@@ -232,6 +248,19 @@ def census(root: str | Path) -> Census:
                   churn, hot, commits)
 
 
+def _read_prefix(p: Path) -> str | None:
+    """First PREFIX_BYTES of a text file, or None if it looks binary. A multibyte character cut by
+    the prefix boundary is fine; invalid UTF-8 or a NUL byte means binary."""
+    with open(p, "rb") as f:
+        b = f.read(PREFIX_BYTES)
+    if b"\0" in b:
+        return None
+    try:
+        return codecs.getincrementaldecoder("utf-8")().decode(b, final=False)
+    except UnicodeDecodeError:
+        return None
+
+
 def _dir_of(rel: str) -> str:
     return "/".join(Path(rel).parts[:-1][:3]) or "."
 
@@ -240,9 +269,7 @@ def _churn(root: Path, known: set[str]):
     """File touches per directory over the last commits: which parts of the repo are alive.
     Empty if there's no git history or too little of it (e.g. a depth-1 clone)."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "log", f"-{CHURN_COMMITS}", "--relative",
-                              "--name-only", "--pretty=format:@@", "--", "."],
-                             capture_output=True, text=True, check=True, timeout=60).stdout
+        out = _git(root, "log", f"-{CHURN_COMMITS}", "--relative", "--name-only", "--pretty=format:@@", "--", ".")
     except (subprocess.SubprocessError, FileNotFoundError):
         return {}, [], 0
     commits = out.count("@@")
