@@ -24,6 +24,10 @@ Rather than maintaining a fixed collection of agents, ASMG aims to construct a m
 - **Shared context:** A retrieval system provides specialists with the information relevant to their tasks.
 - **Adaptive architecture:** The model graph evolves as new requirements and capabilities emerge.
 
+## Models
+- Probe student (Qwen3-1.7b) (LoRA adapter): [https://huggingface.co/vlevy26/asmg-](https://huggingface.co/vlevy26/asmg-probe-qwen3-1.7b)
+- Probe student (Qwen3-0.6b) (LoRA adapter): [https://huggingface.co/vlevy26/asmg-](https://huggingface.co/vlevy26/asmg-probe-qwen3-0.6b)
+
 ## How It Works
 
 ```text
