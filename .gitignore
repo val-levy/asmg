@@ -1,0 +1,18 @@
+__pycache__/
+*.egg-info/
+.venv/
+.delta/
+.claude/
+
+# local agent instructions
+AGENTS.md
+CLAUDE.md
+
+# secrets
+.env
+experiments/.env
+
+# runtime data (probe logs hold excerpts of the repos that were probed)
+data/
+experiments/distill_cost/data/
+experiments/distill_cost/results/
