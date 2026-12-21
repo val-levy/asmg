@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS retrain_requests(
 """
 PROBE_STUDENT = ModelNode(
     id="probe-student", version="1", domain="probe",
-    capabilities=["discover the capabilities of a repository"], model_ref="vlevy26/asmg-probe-student")
+    capabilities=["discover the capabilities of a repository"], model_ref="Qwen/Qwen3-1.7B")   # base model; the MLX LoRA adapter lives in library/probe-student/1/adapter
 
 
 SAFE = re.compile(r"[a-z0-9][a-z0-9._-]*")   # node ids and versions become directory names: no "/" or ".."
@@ -157,12 +157,31 @@ def load_graph(include_meta: bool = False) -> adaptiveSpecializedModelGraph:
     return g
 
 
-def init_library():
-    """Register the probe student as the first node (idempotent)."""
+PROBE_REPO, PROBE_REV = "vlevy26/asmg-probe-qwen3-1.7b", "ea2726b19ca966d183e0460835a1bfd8f1d0f524"   # adapter pinned to an exact commit
+ADAPTER_FILES = ("adapters.safetensors", "adapter_config.json")
+
+
+def init_library(hub=None):
+    """Register the probe student as the first node (idempotent). Its MLX adapter is downloaded from PROBE_REPO at
+    PROBE_REV; if that fails (offline) the node is NOT registered, so it never runs without its adapter. Retries next start."""
     try:
         get_node(PROBE_STUDENT.id)
+        return
     except KeyError:
-        add_node(PROBE_STUDENT, meta=True, provenance={"note": "registered by asmg lib"})
+        pass
+    from asmg.hub import Hub   # lazy: hub imports this module
+    hub = hub or Hub()
+
+    def build(tmp):
+        (tmp / "adapter").mkdir()
+        for f in ADAPTER_FILES:
+            shutil.copy(hub.download(PROBE_REPO, f"adapter-mlx/{f}", PROBE_REV), tmp / "adapter" / f)
+    try:
+        add_node(PROBE_STUDENT, meta=True, build=build, provenance={
+            "note": "registered by asmg lib", "teacher": "openai/gpt-oss-120b", "student": "Qwen/Qwen3-1.7B + LoRA r16",
+            "hf_repo": PROBE_REPO, "hf_revision": PROBE_REV})
+    except Exception as e:
+        print(f"asmg: probe-student not installed ({type(e).__name__}: {e}); will retry next start", file=sys.stderr)
 
 
 def request_retrain(c: sqlite3.Connection, node_id: str, cap_key: str, source: str):

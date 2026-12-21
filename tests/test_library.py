@@ -1,4 +1,5 @@
 import tempfile
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -14,11 +15,23 @@ class Fake:
         return Reply(self.text)
 
 
+class FakeHub:
+    def __init__(self, tmp): self.tmp = tmp
+    def download(self, repo, filename, revision):
+        assert (repo, revision) == (library.PROBE_REPO, library.PROBE_REV)
+        p = Path(self.tmp) / "dl" / filename
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"w")
+        return p
+
+
 class TestLibrary(unittest.TestCase):
     def test_library_match_flow(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"ASMG_HOME": d}):
-            library.init_library()
-            library.init_library()  # idempotent
+            library.init_library(FakeHub(d))
+            library.init_library(FakeHub(d))  # idempotent
+            ad = library.library_dir() / "probe-student" / "1" / "adapter"
+            self.assertEqual((ad / "adapters.safetensors").read_bytes(), b"w")
             library.add_node(ModelNode("tw", "1", domain="tests", capabilities=["write unit tests"]))
             self.assertEqual({n.id for n, _ in library.list_nodes()}, {"probe-student", "tw"})
             self.assertEqual(list(library.load_graph().graph), ["tw"])  # meta excluded
@@ -36,6 +49,14 @@ class TestLibrary(unittest.TestCase):
             library.remove_node("tw")
             with library.connect() as c:
                 self.assertEqual(c.execute("SELECT count(*) FROM capability_match WHERE node_id='tw'").fetchone()[0], 0)
+
+
+    def test_probe_student_is_not_registered_when_its_adapter_cannot_be_downloaded(self):
+        class Offline:
+            def download(self, *a): raise OSError("offline")
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"ASMG_HOME": d}), mock.patch("sys.stderr"):
+            library.init_library(Offline())
+            self.assertEqual(library.list_nodes(), [])
 
 
 if __name__ == "__main__":
