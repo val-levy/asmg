@@ -65,7 +65,7 @@ class FakeBackend:
     def __init__(self, text):
         self.text, self.prompts = text, []
 
-    def complete(self, model, prompt, max_tokens=4000, temperature=0.0):
+    def complete(self, model, prompt, max_tokens=4000, temperature=0.0, reasoning=True):
         self.prompts.append(prompt)
         return Reply(self.text, cost=0.01, seconds=0.1)
 

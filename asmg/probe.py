@@ -21,7 +21,8 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from asmg.backend import ROOT, Backend, OpenRouterBackend
+from asmg.backend import Backend, OpenRouterBackend
+from asmg.home import logs_dir
 
 LANGS = {".py": "python", ".rs": "rust", ".js": "javascript", ".ts": "typescript",
          ".go": "go", ".java": "java", ".c": "c", ".h": "c", ".cpp": "cpp",
@@ -191,7 +192,7 @@ DEFAULT_MODEL = "anthropic/claude-haiku-5.5"  # ~20x cheaper than sonnet-5.5
 # Bump by hand whenever census or prompt logic changes. Rows from different versions are not
 # comparable training data. template_hash (auto) catches prompt edits you forget to bump for.
 PROBE_VERSION = "4"  # 3 = + git churn signal, 4 = + distillable score
-LOG_PATH = ROOT / "data" / "probe" / "probes.jsonl"  # gitignored: holds excerpts of the probed environment
+LOG_PATH = logs_dir() / "probe" / "probes.jsonl"  # holds excerpts of the probed environment
 SEED_HINTS = ["code generation", "refactoring", "test writing", "docstrings/docs", "code review",
               "explanation", "data extraction", "config/ops"]
 MAX_TREE, MAX_KEY, MAX_SAMPLE = 300, 12, 25   # entries / files / files
@@ -226,16 +227,7 @@ class Census:
 def census(root: str | Path) -> Census:
     """Language-agnostic snapshot of an environment. No parsing, just shape and excerpts."""
     root = Path(root).resolve()
-    texts = {}
-    for p in _tracked_files(root):
-        if p.is_symlink() or p.stat().st_size > MAX_FILE_BYTES:  # untrusted repos: never follow links out
-            continue
-        try:
-            text = _read_prefix(p)
-        except OSError:
-            continue
-        if text is not None:
-            texts[str(p.relative_to(root))] = text
+    texts = read_texts(root)
     exts: dict[str, int] = {}
     for rel in texts:
         e = Path(rel).suffix or Path(rel).name
@@ -255,6 +247,21 @@ def census(root: str | Path) -> Census:
                   _evenly(useful, MAX_TREE), dict(sorted(dirs.items(), key=lambda kv: -kv[1])[:MAX_DIRS]),
                   {r: texts[r][:KEY_CHARS] for r in keys}, {r: texts[r][:SAMPLE_CHARS] for r in picked},
                   churn, hot, commits)
+
+
+def read_texts(root: Path) -> dict[str, str]:
+    """rel path -> first PREFIX_BYTES of every readable text file in the repo."""
+    texts = {}
+    for p in _tracked_files(root):
+        if p.is_symlink() or p.stat().st_size > MAX_FILE_BYTES:  # untrusted repos: never follow links out
+            continue
+        try:
+            text = _read_prefix(p)
+        except OSError:
+            continue
+        if text is not None:
+            texts[str(p.relative_to(root))] = text
+    return texts
 
 
 def _read_prefix(p: Path) -> str | None:
@@ -321,28 +328,32 @@ def _spread_by_share(groups: dict[str, list[str]], total: int) -> list[list[str]
     return [_evenly(groups[k], take[k]) for k in groups if take[k]]
 
 
+RULES = (
+    "Rules:\n"
+    "- Capabilities are tasks a small model could be trained to do, not topics. Be specific to "
+    "this environment; don't force the hints if they don't fit.\n"
+    f"- Hints, for naming consistency only: {', '.join(SEED_HINTS)}.\n"
+    "- weight in [0,1] rates each capability INDEPENDENTLY on how much recurring work of this "
+    "kind the environment generates. Weights do not need to sum to anything. Anchors: 1.0 = "
+    "dominant, constant work; 0.5 = regular; 0.1 = occasional. Several can be high.\n"
+    "- distillable in [0,1] rates, separately from weight, how reliably a small model (1-3B "
+    "parameters) trained on examples from this environment could do this. High (0.8+): narrow, "
+    "repetitive, templated work whose output a test, schema or compiler can check. Low (<0.3): "
+    "needs broad judgment, cross-file design or open-ended prose. distill_reason is one short "
+    "sentence.\n"
+    "- paths = 2 to 5 files that themselves show this kind of work (for SQL authoring, cite "
+    ".sql files, not READMEs about them). Use only paths shown below in the file list, "
+    "samples or key files. Never invent paths.\n")
+REPLY_FORMAT = ('Reply with only a JSON array: [{"name": "...", "weight": 0.0, "distillable": 0.0, "distill_reason": "...", "rationale": "...", '
+                '"paths": ["..."]}]\n\n')
+
+
 def build_prompt(c: Census) -> str:
     return (
         "You are the probe for a system that builds a graph of small specialized models for one "
         "environment. Study the environment snapshot below and decide which specialized "
         "capabilities (one model each) would be most useful to someone working in it.\n\n"
-        "Rules:\n"
-        "- Capabilities are tasks a small model could be trained to do, not topics. Be specific to "
-        "this environment; don't force the hints if they don't fit.\n"
-        f"- Hints, for naming consistency only: {', '.join(SEED_HINTS)}.\n"
-        "- weight in [0,1] rates each capability INDEPENDENTLY on how much recurring work of this "
-        "kind the environment generates. Weights do not need to sum to anything. Anchors: 1.0 = "
-        "dominant, constant work; 0.5 = regular; 0.1 = occasional. Several can be high.\n"
-        "- distillable in [0,1] rates, separately from weight, how reliably a small model (1-3B "
-        "parameters) trained on examples from this environment could do this. High (0.8+): narrow, "
-        "repetitive, templated work whose output a test, schema or compiler can check. Low (<0.3): "
-        "needs broad judgment, cross-file design or open-ended prose. distill_reason is one short "
-        "sentence.\n"
-        "- paths = 2 to 5 files that themselves show this kind of work (for SQL authoring, cite "
-        ".sql files, not READMEs about them). Use only paths shown below in the file list, "
-        "samples or key files. Never invent paths.\n"
-        'Reply with only a JSON array: [{"name": "...", "weight": 0.0, "distillable": 0.0, "distill_reason": "...", "rationale": "...", '
-        '"paths": ["..."]}]\n\n'
+        + RULES + REPLY_FORMAT +
         f"FILE EXTENSIONS: {json.dumps(c.extensions)}\n"
         f"DIRECTORIES (files per directory):\n" + "\n".join(f"{d}: {n}" for d, n in c.dirs.items())
         + f"\n\nFILES ({len(c.tree)} of {len(c.files)}, spread across the repo):\n" + "\n".join(c.tree) + "\n\n"

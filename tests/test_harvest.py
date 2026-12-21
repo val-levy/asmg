@@ -12,7 +12,7 @@ REPLY = '[{"name":"x","weight":0.5,"rationale":"r","paths":["a.py"]}]'
 
 
 class Fake:
-    def complete(self, model, prompt, max_tokens=4000, temperature=0.0):
+    def complete(self, model, prompt, max_tokens=4000, temperature=0.0, reasoning=True):
         return Reply(REPLY, cost=1.0)
 
 

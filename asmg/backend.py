@@ -34,20 +34,24 @@ class Reply:
 
 
 class Backend(Protocol):
-    def complete(self, model: str, prompt: str, max_tokens: int = 4000, temperature: float = 0.0) -> Reply: ...
+    def complete(self, model: str, prompt: str, max_tokens: int = 4000, temperature: float = 0.0,
+                 reasoning: bool = True) -> Reply: ...
 
 
 class OpenRouterBackend:
     URL = "https://openrouter.ai/api/v1/chat/completions"
 
-    def complete(self, model: str, prompt: str, max_tokens: int = 4000, temperature: float = 0.0) -> Reply:
+    def complete(self, model: str, prompt: str, max_tokens: int = 4000, temperature: float = 0.0,
+                 reasoning: bool = True) -> Reply:
+        """reasoning=False turns off the model's thinking step (Haiku 5.5 accepts it, Sonnet 5.5 rejects it)."""
         load_env()
         key = os.environ.get("OPENROUTER_API_KEY")
         if not key:
             raise RuntimeError("Set OPENROUTER_API_KEY in your shell or .env.")
         body = json.dumps({"model": model, "messages": [{"role": "user", "content": prompt}],
                            "temperature": temperature, "max_tokens": max_tokens,
-                           "usage": {"include": True}}).encode()
+                           "usage": {"include": True},
+                           **({} if reasoning else {"reasoning": {"enabled": False}})}).encode()
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         for attempt in range(5):
             start = time.time()
