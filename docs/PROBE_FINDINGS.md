@@ -12,7 +12,7 @@ Raw data lives in `data/probe/probes.jsonl` (gitignored: it holds excerpts of pr
 - **Two scores per capability:** `weight` (how much of this work the repo generates) and `distillable` (how reliably a 1-3B model could do it: narrow, templated, checkable). Rank by weight x distillable.
 - **Versioned.** `PROBE_VERSION` (manual) + `template_hash` (automatic) + `model` + `temperature` on every row. Bump the version when census or prompt logic changes; harvest re-probes a repo when its version or model differs.
 - **Backend boundary.** All model calls go through `asmg/backend.py`. API key is the only value ever read from `.env` (allowlist).
-- **Default teacher: `anthropic/claude-haiku-5.5`.** Training rows from different teachers must be kept separate (filter on `model` and `probe_version`).
+- **Default teacher: `openai/gpt-oss-120b`** (was Haiku 5.5 until 2026-12-21: Anthropic outputs can't be used for training). Haiku-labeled rows are evaluation reference only. Training rows from different teachers must be kept separate (filter on `model` and `probe_version`).
 
 ## Versions
 
@@ -55,6 +55,34 @@ Pilot: 20 repos (one per language, MIT, 300-3000 stars, recently updated) probed
 **Correction:** the 0.44/0.30 above came from a crude `difflib` name matcher and understate agreement. The matcher is now an LLM judge (`asmg/probe_match.py`; the first version scrambled mappings when both lists used bare 0-based indices, so items are tagged A1/B1 and the judge answers with an object). Judge result, Haiku vs Sonnet on 9 repos: Haiku's capabilities found in Sonnet's 0.97, Sonnet's in Haiku's 0.82, mean weight error 0.08, distillable error 0.11, top-3 overlap 0.81. I read all ~60 pairs by eye: nearly all sensible, a couple loose (good_job "concurrency_code_review" -> "Sorbet-typed Ruby library code"). The reasoning on/off comparison above has not been redone with the judge.
 
 Off saves about 18% and runs 1.7x faster but agrees less with the on-labels. Rerunning on vs on is already noisy, so a single label is a weak target. Decision: reasoning stays ON for training labels (the saving is under $0.001 per probe). `reasoning=False` stays available in `Backend.complete`.
+
+## Student (Qwen2.5-1.5B, LoRA, Talapas)
+
+Training: 2 epochs on the 411 train repos (split 411/49/44 train/valid/test), about 64 minutes. train_loss 0.947, eval_loss 0.961: no overfitting.
+
+Eval: `eval_student.py` runs the real pipeline (one generation per directory chunk, then a merge over its own outputs) on test repos and scores against Haiku's merged label with the LLM judge. Haiku is the reference, so it has no score of its own. Both models below are 4-bit.
+
+| | Distilled (10 repos) | Distilled (first 5) | Base, not distilled (5) | Haiku vs Sonnet (ref) |
+|---|---|---|---|---|
+| parseable label | 10/10 | 5/5 | 1/5 | n/a |
+| student caps found in Haiku's | 0.81 | 0.73 | 0.10 | 0.97 |
+| Haiku caps found in student's | 0.75 | 0.72 | 0.03 | 0.82 |
+| weight error (lower is better) | 0.149 | 0.135 | 0.55 | 0.08 |
+| top-3 | 0.70 | 0.67 | 0.00 | 0.81 |
+
+Base scores probably count the four failed labels as zero (not checked); the parse rate is the reliable number. Raw outputs: `data/probe/student/eval_merged10.json`, `eval_base5.json`.
+
+**What it shows:** distillation works. The base model can't follow the probe format; the tuned one always can, with about 0.75-0.8 name overlap with Haiku. **What it doesn't show:** that the student is good enough. Caveats:
+- The base comparison is mostly format-following, a low bar. A fairer baseline gives the base few-shot examples or a stricter prompt.
+- Gap to the reference remains, mainly weights (0.149 vs 0.08).
+- 10 repos is small; per-repo scores range 0.43-1.00.
+- The judge is an LLM and Haiku's labels aren't ground truth, so the ceiling is below 1.0 (Haiku agrees with Sonnet 0.82 on recall).
+- Not confirmed that `merged-4bit` was built from the latest training run.
+- Says nothing yet about the distilled-node vs API cost question.
+
+**Would more training help?** Unknown. Train and eval loss are close, so the model isn't saturated, but 411 repos limits merge-example variety. Proposed test: a learning curve (25/50/100% of the data, scored on the 49 valid repos). Rising at 100% means more data; flat means a bigger base model or cleaner labels.
+
+Running the eval: `PYTHONPATH=. .venv/bin/python experiments/probe_data/eval_student.py ...` (system python3 lacks `mlx_lm`; the script needs the repo root on the path). Full 44-repo run takes roughly 40-60 minutes (about 55 s per repo).
 
 ## Mistakes worth remembering
 

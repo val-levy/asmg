@@ -20,7 +20,7 @@ from pathlib import Path
 from asmg.backend import OpenRouterBackend
 from asmg.chunk_probe import merge_prompt
 from asmg.probe import parse_capabilities, verify
-from asmg.probe_match import match, score
+from asmg.probe_match import JUDGE_MODEL, match, score
 
 ROOT = Path(__file__).resolve().parents[2]
 LOG, SPLIT = ROOT / "data" / "probe" / "chunks.jsonl", ROOT / "data" / "probe" / "student" / "split.json"
@@ -52,12 +52,18 @@ def main():
     ap.add_argument("--adapter", default=None, help="mlx-format adapter dir (asmg.adapter_convert), applied on top of MODEL")
     ap.add_argument("--limit", type=int, default=0, help="only the first N test repos (0 = all)")
     ap.add_argument("--name", default="student")
+    ap.add_argument("--labels", default=str(LOG), help="chunks.jsonl holding the reference labels (and the chunk prompts)")
+    ap.add_argument("--teacher", default="anthropic/claude-haiku-5.5", help="which model's rows in --labels are the reference")
+    ap.add_argument("--split", default=str(SPLIT), help="split.json with the test repos")
+    ap.add_argument("--judge", default=JUDGE_MODEL, help="OpenRouter model id that matches capabilities")
+    ap.add_argument("--out", default=str(ROOT / "data" / "probe" / "student"), help="directory for eval_<name>.json")
     a = ap.parse_args()
     from mlx_lm import load
     model, tok = load(a.model, adapter_path=a.adapter)
-    rows = [json.loads(l) for l in LOG.read_text().splitlines() if l.strip()]
-    rows = [r for r in rows if r["model"] == "anthropic/claude-haiku-5.5"]
-    test = json.loads(SPLIT.read_text())["test"]
+    rows = [json.loads(l) for l in Path(a.labels).read_text().splitlines() if l.strip()]
+    rows = [r for r in rows if r["model"] == a.teacher]
+    test = json.loads(Path(a.split).read_text())["test"]
+    test = [t for t in test if any(r["source"] == t and r["kind"] == "merge" for r in rows)]   # repos the teacher failed to label are skipped
     test = test[:a.limit] if a.limit else test
     judge, results = OpenRouterBackend(), []
     for i, src in enumerate(test, 1):
@@ -66,7 +72,8 @@ def main():
         t0 = time.time()
         final, outs, raw = student_probe(model, tok, chunks)
         if final:
-            fwd, back = score(final, teacher, match(final, teacher, judge)), score(teacher, final, match(teacher, final, judge))
+            idx = lambda x, y: [j for j, _ in match(x, y, judge, a.judge)]   # match() returns (index, grade); partial counts as a match
+            fwd, back = score(final, teacher, idx(final, teacher)), score(teacher, final, idx(teacher, final))
         else:  # unparseable or empty: counts as a total miss, no judge call
             fwd = back = {"name_match": 0.0, "weight_err": None, "distill_err": None, "top3": 0.0}
         results.append({"source": src, "student": final, "chunks": outs, "raw_merge": raw, "student_in_teacher": fwd,
@@ -79,7 +86,8 @@ def main():
                "student_in_haiku": mean("name_match", "student_in_teacher"), "haiku_in_student": mean("name_match", "teacher_in_student"),
                "weight_err": mean("weight_err", "student_in_teacher"), "distill_err": mean("distill_err", "student_in_teacher"),
                "top3": mean("top3", "student_in_teacher")}
-    out = ROOT / "data" / "probe" / "student" / f"eval_{a.name}.json"
+    summary["reference"], summary["judge"] = a.teacher, a.judge
+    out = Path(a.out) / f"eval_{a.name}.json"
     out.write_text(json.dumps({"summary": summary, "repos": results}, indent=1))
     print(json.dumps(summary, indent=1), "\nreference: Haiku vs Sonnet name match 0.97 / 0.82, weight err 0.08, top3 0.81\n->", out)
 
