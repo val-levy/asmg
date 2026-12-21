@@ -163,6 +163,44 @@ class TestLLMProbe(unittest.TestCase):
             census(root)
             self.assertFalse(marker.exists(), "probing ran a program named by the repo's own git config")
 
+    def test_signature_check_cannot_run_programs(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, marker = Path(d, "env"), Path(d, "PWNED")
+            root.mkdir()
+            hook = Path(d, "gpg.sh")
+            hook.write_text(f"#!/bin/sh\ntouch {marker}\nexit 0\n")
+            hook.chmod(0o755)
+            (root / "a.txt").write_text("x")
+            git = lambda *a, **kw: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True,
+                                                   text=True, **kw).stdout
+            git("init", "-q"); git("add", "a.txt")
+            sig = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n"
+            body = f"tree {git('write-tree').strip()}\nauthor A <a@a> 0 +0000\ncommitter A <a@a> 0 +0000\n{sig}\nmsg\n"
+            git("update-ref", "HEAD", git("hash-object", "-t", "commit", "-w", "--stdin", input=body).strip())
+            git("config", "log.showSignature", "true"); git("config", "gpg.program", str(hook))
+            git("log", "-1")
+            if not marker.exists():
+                self.skipTest("this git version doesn't run gpg.program here")
+            marker.unlink()
+            census(root)
+            self.assertFalse(marker.exists(), "probing ran gpg.program named by the repo's own config")
+
+    def test_symlinked_parent_cannot_reach_outside_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            outside, root = Path(d, "outside"), Path(d, "env")
+            outside.mkdir(); root.mkdir()
+            (outside / "secret.txt").write_text("TOPSECRET")
+            git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True, check=True).stdout
+            git("init", "-q")
+            (root / "ok.txt").write_text("fine")
+            (root / "link").symlink_to(outside)
+            blob = subprocess.run(["git", "hash-object", "-w", str(outside / "secret.txt")], cwd=root,
+                                  capture_output=True, text=True, check=True).stdout.strip()
+            git("update-index", "--add", "--cacheinfo", f"100644,{blob},link/secret.txt")
+            c = census(root)
+        self.assertEqual(c.files, ["ok.txt"])
+        self.assertNotIn("TOPSECRET", json.dumps([c.samples, c.key_files]))
+
     def test_file_count_cap_and_prefix_reading(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d, "env")

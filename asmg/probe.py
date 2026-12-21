@@ -70,8 +70,13 @@ def _git(root: Path, *args: str) -> str:
     will run (core.fsmonitor runs on `ls-files -o`), so override it and ignore user/system config."""
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"}
-    cmd = ["git", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", "-c", "core.pager=cat",
-           "-C", str(root), *args]
+    # every config key we know can make git exec a program named by the repo: fsmonitor (ls-files -o),
+    # signature checking (log on a signed commit runs gpg.program), external diff/pager/hooks
+    off = [f"{k}={v}" for k, v in (("core.fsmonitor", "false"), ("core.hooksPath", os.devnull), ("core.pager", "cat"),
+                                   ("log.showSignature", "false"), ("gpg.program", "false"),
+                                   ("gpg.ssh.program", "false"), ("gpg.x509.program", "false"),
+                                   ("diff.external", "false"))]
+    cmd = ["git", *[a for kv in off for a in ("-c", kv)], "-C", str(root), *args]
     return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=60, env=env).stdout
 
 
@@ -79,11 +84,15 @@ def _tracked_files(root: Path):
     """git-tracked files if root is a repo (respects .gitignore); else walk. Capped at MAX_FILES,
     spread across the whole list, so a huge repo can't exhaust memory."""
     try:
-        paths = [root / p for p in _git(root, "ls-files", "-co", "--exclude-standard").splitlines()]
+        rels = [Path(r) for r in _git(root, "ls-files", "-co", "--exclude-standard").splitlines() if r]
+        # a crafted index can name absolute or ".." paths
+        paths = [root / r for r in rels if not r.is_absolute() and ".." not in r.parts]
     except (subprocess.SubprocessError, FileNotFoundError):
         paths = [p for p in root.rglob("*") if p.is_file()]
-    files = sorted(p for p in paths if p.is_file() and not SKIP_DIRS & set(p.relative_to(root).parts))
-    return _evenly(files, MAX_FILES)
+    files = _evenly(sorted(p for p in paths if p.is_file() and not SKIP_DIRS & set(p.relative_to(root).parts)),
+                    MAX_FILES)
+    base = root.resolve()  # resolving also catches a symlinked parent directory pointing outside root
+    return [p for p in files if p.resolve().is_relative_to(base)]
 
 
 def _python_symbols(rel: str, tree: ast.AST, facts: RepoFacts):
@@ -269,7 +278,8 @@ def _churn(root: Path, known: set[str]):
     """File touches per directory over the last commits: which parts of the repo are alive.
     Empty if there's no git history or too little of it (e.g. a depth-1 clone)."""
     try:
-        out = _git(root, "log", f"-{CHURN_COMMITS}", "--relative", "--name-only", "--pretty=format:@@", "--", ".")
+        out = _git(root, "log", f"-{CHURN_COMMITS}", "--relative", "--name-only", "--no-show-signature",
+                   "--no-ext-diff", "--no-textconv", "--pretty=format:@@", "--", ".")
     except (subprocess.SubprocessError, FileNotFoundError):
         return {}, [], 0
     commits = out.count("@@")
