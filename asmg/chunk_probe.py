@@ -16,13 +16,12 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from asmg.backend import Backend, OpenRouterBackend
-from asmg.home import logs_dir
+from asmg.backend import ROOT, Backend, OpenRouterBackend
 from asmg.probe import (DEFAULT_MODEL, KEY_CHARS, KEY_NAMES, REPLY_FORMAT, RULES, SAMPLE_CHARS, _LOG_LOCK, _churn,
                         _dir_of, _evenly, _is_noise, _spread_by_share, parse_capabilities, read_texts, verify)
 
 CHUNK_VERSION = "1"
-LOG_PATH = logs_dir() / "probe" / "chunks.jsonl"
+LOG_PATH = ROOT / "data" / "probe" / "chunks.jsonl"  # gitignored, like probes.jsonl
 MAX_CHUNKS = 8          # biggest directories get a chunk each; the rest share one "(other)" chunk
 MAX_CHUNK_FILES = 60    # file names listed per chunk
 MAX_CHUNK_KEYS, MAX_CHUNK_SAMPLES = 3, 7   # a chunk prompt is then ~20k chars, about 5k tokens

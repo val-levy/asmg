@@ -21,8 +21,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from asmg.backend import Backend, OpenRouterBackend
-from asmg.home import logs_dir
+from asmg.backend import ROOT, Backend, OpenRouterBackend
 
 LANGS = {".py": "python", ".rs": "rust", ".js": "javascript", ".ts": "typescript",
          ".go": "go", ".java": "java", ".c": "c", ".h": "c", ".cpp": "cpp",
@@ -192,7 +191,7 @@ DEFAULT_MODEL = "anthropic/claude-haiku-5.5"  # ~20x cheaper than sonnet-5.5
 # Bump by hand whenever census or prompt logic changes. Rows from different versions are not
 # comparable training data. template_hash (auto) catches prompt edits you forget to bump for.
 PROBE_VERSION = "4"  # 3 = + git churn signal, 4 = + distillable score
-LOG_PATH = logs_dir() / "probe" / "probes.jsonl"  # holds excerpts of the probed environment
+LOG_PATH = ROOT / "data" / "probe" / "probes.jsonl"  # gitignored: holds excerpts of the probed environment
 SEED_HINTS = ["code generation", "refactoring", "test writing", "docstrings/docs", "code review",
               "explanation", "data extraction", "config/ops"]
 MAX_TREE, MAX_KEY, MAX_SAMPLE = 300, 12, 25   # entries / files / files
