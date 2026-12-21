@@ -9,7 +9,12 @@ Trained on the ORIGINAL bf16 base, not the 4-bit one, so quantisation happens af
 """
 import argparse
 import json
+import os
 from pathlib import Path
+
+# transformers 5.x defaults to downloading optimized "hub kernels" at the first step, which fails on an offline
+# compute node. Set before transformers is imported. (Older transformers ignore it.)
+os.environ.setdefault("USE_HUB_KERNELS", "0")
 
 BASE = "Qwen/Qwen2.5-1.5B-Instruct"
 MAX_LEN = 8704   # merge examples average 4.6k tokens (max 8.5k); a 4096 window would drop 70% of them
