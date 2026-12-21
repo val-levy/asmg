@@ -25,8 +25,8 @@ Rather than maintaining a fixed collection of agents, ASMG aims to construct a m
 - **Adaptive architecture:** The model graph evolves as new requirements and capabilities emerge.
 
 ## Models
-- Probe student (Qwen3-1.7b) (LoRA adapter): [https://huggingface.co/vlevy26/asmg-](https://huggingface.co/vlevy26/asmg-probe-qwen3-1.7b)
-- Probe student (Qwen3-0.6b) (LoRA adapter): [https://huggingface.co/vlevy26/asmg-](https://huggingface.co/vlevy26/asmg-probe-qwen3-0.6b)
+- Probe student (Qwen3-1.7b) (LoRA adapter): [https://huggingface.co/vlevy26/asmg-probe-qwen3-1.7b](https://huggingface.co/vlevy26/asmg-probe-qwen3-1.7b)
+- Probe student (Qwen3-0.6b) (LoRA adapter): [https://huggingface.co/vlevy26/asmg-probe-qwen3-0.6b](https://huggingface.co/vlevy26/asmg-probe-qwen3-0.6b)
 
 ## How It Works
 
