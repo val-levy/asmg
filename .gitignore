@@ -16,3 +16,6 @@ experiments/.env
 data/
 experiments/distill_cost/data/
 experiments/distill_cost/results/
+
+# trained weights and adapters (GBs)
+out/
