@@ -13,10 +13,11 @@
 # One-time setup (login node), from the repo dir:
 #   python3 -m venv ~/asmg-venv && ~/asmg-venv/bin/pip install torch "transformers>=4.46" peft
 # Download the base model on the login node (compute nodes may have no internet), then the job runs offline:
-#   HF_HOME=/projects/$USER/hf-cache ~/asmg-venv/bin/python -c "from huggingface_hub import snapshot_download as d; d('Qwen/Qwen2.5-1.5B-Instruct')"
+#   HF_HOME=$HOME/hf-cache ~/asmg-venv/bin/python -c "from huggingface_hub import snapshot_download as d; d('Qwen/Qwen2.5-1.5B-Instruct')"
 # Copy data/probe/student/ (train.jsonl, valid.jsonl) to the same path on Talapas first.
+module load YOUR_PYTHON_MODULE   # FILL IN: the same python module you loaded before creating ~/asmg-venv
 set -euo pipefail
 export HF_HUB_OFFLINE=1
 cd ~/asmg   # holds experiments/probe_data/train_peft.py and data/probe/student/{train,valid}.jsonl
-export HF_HOME=${HF_HOME:-/projects/$USER/hf-cache}   # model download goes to project space, not /home
+export HF_HOME=$HOME/hf-cache   # base model downloaded here on the login node (about 3 GB)
 ~/asmg-venv/bin/python experiments/probe_data/train_peft.py --data data/probe/student --out out/probe-student

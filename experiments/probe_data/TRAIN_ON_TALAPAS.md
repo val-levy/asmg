@@ -15,10 +15,12 @@ scp data/probe/student/{train,valid}.jsonl <you>@<talapas-login-host>:~/asmg/dat
 python3 -m venv ~/asmg-venv
 ~/asmg-venv/bin/pip install torch "transformers>=4.46" peft     # if this fails: `module avail cuda python`, load one, retry
 # download the base model now (compute nodes may have no internet)
-HF_HOME=/projects/$USER/hf-cache ~/asmg-venv/bin/python -c \
+HF_HOME=$HOME/hf-cache ~/asmg-venv/bin/python -c \
   "from huggingface_hub import snapshot_download as d; d('Qwen/Qwen2.5-1.5B-Instruct')"
 ```
-If `/projects/$USER` doesn't exist, pick any space with a few GB and use the same path for `HF_HOME` in `train.sbatch`.
+The model (about 3 GB) goes in your home directory. (`/projects/<user>` does not exist on Talapas; project folders are named after the lab.)
+Check the install worked: `~/asmg-venv/bin/python -c "import torch, transformers, peft; print(torch.__version__, transformers.__version__)"`.
+Also put the `module load <python module>` you used into `train.sbatch` (the line marked FILL IN).
 
 ## 3. Fill in train.sbatch
 ```bash
