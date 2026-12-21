@@ -45,6 +45,7 @@ def main():
     ap.add_argument("--batch", type=int, default=1, help="per-device; effective batch = batch x accum")
     ap.add_argument("--accum", type=int, default=16)
     ap.add_argument("--max-steps", type=int, default=-1, help="smoke tests")
+    ap.add_argument("--allow-cpu", action="store_true", help="smoke tests only; otherwise no GPU is an error")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
 
@@ -71,6 +72,8 @@ def main():
                 "attention_mask": torch.tensor([pad([1] * len(b["input_ids"]), 0) for b in batch])}
 
     cuda = torch.cuda.is_available()
+    if not cuda and not a.allow_cpu:
+        raise SystemExit("torch cannot see a GPU (wrong node, or the CUDA build needs a newer driver). Not training on CPU.")
     model = AutoModelForCausalLM.from_pretrained(a.base, torch_dtype=torch.bfloat16 if cuda else torch.float32)
     model.gradient_checkpointing_enable()
     model.enable_input_require_grads()
