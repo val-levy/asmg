@@ -112,3 +112,21 @@ Build an AI system that can understand its environment, determine which capabili
 Instead of making one model increasingly capable of doing everything, ASMG explores how many smaller, specialized models can work together to accomplish the same complex objectives.
 
 **Intelligence as a graph, not a monolith.**
+
+## Repo layout
+
+```text
+asmg/                 the package: graph, backend (inference boundary), probe, harvest
+tests/                python3 -m unittest discover -s tests -t .
+experiments/          one folder per experiment (distill_cost, probe_pilot)
+docs/                 SPEC.md, PROBE_FINDINGS.md (measurements and decisions)
+data/                 runtime data, gitignored (probe logs)
+```
+
+Probe a repo (key is read from `OPENROUTER_API_KEY`, in the shell or `.env`):
+
+```bash
+python3 -m asmg.probe <repo> --dry-run     # size of the prompt, sends nothing
+python3 -m asmg.probe <repo>               # probe + log the session
+python3 -m asmg.harvest experiments/probe_pilot/repos.txt --max-cost 0.5
+```
