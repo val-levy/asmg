@@ -52,6 +52,50 @@ def node_files(tmp, node_id="go-tests", version="1.0.0"):
             "peft/adapter_model.safetensors": w, "peft/adapter_config.json": cfg}
 
 
+class TestPullGuards(unittest.TestCase):
+    """The guards sit in pull_node/pull_stdlib themselves, so every caller (API, `python -m asmg.hub`, stdlib) has them."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"ASMG_HOME": self.tmp.name})
+        self.env.start()
+        self.hub = FakeHub(self.tmp.name)
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def node_json(self, version):
+        n = ModelNode(id="go-tests", version=version, domain="go", capabilities=["write go tests"],
+                      model_ref="mlx-community/Qwen2.5-1.5B-Instruct-4bit")
+        return json.dumps({**asdict(n), "meta": False}).encode()
+
+    def test_bad_repo_or_revision_is_refused_before_any_download(self):
+        for repo, rev in (("../x", None), ("o/a b", None), ("o/n", "--upload-pack=x"), ("o/n", "a/b"), ("o/n", "x..y")):
+            with self.assertRaises(ValueError, msg=(repo, rev)):
+                hub.pull_node(repo, rev, self.hub)
+        self.assertEqual(self.hub.remote, {})
+
+    def test_a_remote_node_cannot_shadow_a_node_from_another_source(self):
+        library.add_node(ModelNode(id="go-tests", version="1.0.0", domain="go", capabilities=["x"],
+                                   model_ref="mlx-community/Qwen2.5-1.5B-Instruct-4bit"))   # local: no hub pin
+        self.hub.remote[("evil/asmg-go-tests", "c1")] = {"node.json": self.node_json("99.0.0")}
+        with self.assertRaisesRegex(ValueError, "another source"):
+            hub.pull_node("evil/asmg-go-tests", None, self.hub)
+        self.assertEqual([n.version for n, _ in library.list_nodes()], ["1.0.0"])
+
+    def test_stdlib_manifest_is_validated_before_pulling_anything(self):
+        good = {"repo": "o/asmg-go-tests", "revision": "c" * 40}
+        for nodes in ({"a": good, "b": {"repo": "../../x", "revision": "c" * 40}}, {"a": {"repo": "o/n", "revision": "main"}},
+                      {"a": {"repo": 5, "revision": "c" * 40}}, {"a": "o/n"}, [good]):
+            self.hub.remote[("o/stdlib", "c1")] = {"stdlib.json": json.dumps({"version": "1", "nodes": nodes}).encode()}
+            with self.assertRaises(ValueError, msg=nodes):
+                hub.pull_stdlib("o/stdlib", None, self.hub)
+        self.hub.remote[("o/stdlib", "c1")] = {"stdlib.json": b"[1]"}
+        with self.assertRaises(ValueError):
+            hub.pull_stdlib("o/stdlib", None, self.hub)
+        self.assertEqual(library.list_nodes(), [])
+
+
 @unittest.skipIf(mx is None, "mlx not installed")
 class TestHub(unittest.TestCase):
     def setUp(self):
@@ -84,15 +128,15 @@ class TestHub(unittest.TestCase):
         self.assertFalse((library.library_dir().parent / "evil").exists())
 
     def test_stdlib_pulls_exactly_the_pinned_commits(self):
-        self.hub.remote[("o/asmg-go-tests", "old")] = node_files(self.tmp.name, version="0.9.0")
-        self.hub.remote[("o/asmg-go-tests", "new")] = node_files(self.tmp.name, version="1.0.0")
+        self.hub.remote[("o/asmg-go-tests", "01d01d01")] = node_files(self.tmp.name, version="0.9.0")
+        self.hub.remote[("o/asmg-go-tests", "e3e3e3e3")] = node_files(self.tmp.name, version="1.0.0")
         manifest = {"name": "asmg-stdlib", "version": "0.1.0",
-                    "nodes": {"go-tests": {"repo": "o/asmg-go-tests", "revision": "old", "version": "0.9.0"}}}
+                    "nodes": {"go-tests": {"repo": "o/asmg-go-tests", "revision": "01d01d01", "version": "0.9.0"}}}
         self.hub.remote[("o/asmg-stdlib", "m1")] = {"stdlib.json": json.dumps(manifest).encode()}
         hub.pull_stdlib("o/asmg-stdlib", None, self.hub)
         self.assertEqual(library.get_node("go-tests")[0].version, "0.9.0")       # the pin, not the newest commit
         self.assertEqual(json.loads(hub.LOCK().read_text())["nodes"]["__stdlib__"]["version"], "0.1.0")
-        self.assertEqual(hub.build_stdlib("asmg-stdlib", "0.2.0")["nodes"]["go-tests"]["revision"], "old")
+        self.assertEqual(hub.build_stdlib("asmg-stdlib", "0.2.0")["nodes"]["go-tests"]["revision"], "01d01d01")
 
     def test_push_is_private_by_default_and_records_the_pin(self):
         node = ModelNode(id="go-tests", version="1.0.0", model_ref="b")

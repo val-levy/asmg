@@ -80,12 +80,28 @@ def _pinned_repo(d: Path):
         return None
 
 
+REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
+REV_RE = re.compile(r"[0-9a-f]{7,40}|[A-Za-z0-9][A-Za-z0-9._-]*")   # a sha or a plain ref name: no '..', no slash, no leading '-'
+SHA_RE = re.compile(r"[0-9a-f]{7,40}")
+
+
+def _check_source(node_id: str, repo: str):
+    """A remote node must not take over an id that came from somewhere else: list_nodes serves the highest version."""
+    d = library_dir() / node_id
+    for v in sorted(d.iterdir()) if d.is_dir() else []:
+        if _pinned_repo(v) != repo:
+            raise ValueError("node id already provided by another source")
+
+
 def pull_node(repo: str, revision: str | None = None, hub: Hub | None = None, lock: bool = True) -> tuple[str, str, str]:
     """Pull one node into the local library. Returns (node id, version, commit). No-op if that version is present."""
+    if not REPO_RE.fullmatch(repo) or (revision is not None and (".." in revision or not REV_RE.fullmatch(revision))):
+        raise ValueError("bad repo or revision")
     hub = hub or Hub()
     raw, rev = fetch_meta(repo, revision, hub)
     node, meta = _node_from_json(raw)
-    _safe(node.id, "node id"), _safe(node.version, "node version")
+    _safe(node.id, "node id"), _safe(node.version, "node version")   # become directory names
+    _check_source(node.id, repo)   # every pull path goes through here (API, `python -m asmg.hub`, stdlib)
     d = library_dir() / node.id / node.version
     if d.exists() and not (d / "adapter").exists() and _pinned_repo(d) == repo:   # a non-atomic install a killed pull left behind: redo it
         shutil.rmtree(d)
@@ -124,7 +140,14 @@ def pull_stdlib(repo: str, revision: str | None = None, hub: Hub | None = None) 
     hub = hub or Hub()
     rev = hub.sha(repo, revision)
     manifest = json.loads(hub.download(repo, "stdlib.json", rev).read_text())
-    for n in manifest["nodes"].values():
+    nodes = manifest.get("nodes") if isinstance(manifest, dict) else None
+    if not isinstance(nodes, dict) or not isinstance(manifest.get("version"), str):
+        raise ValueError("bad stdlib manifest")
+    for n in nodes.values():   # validate every entry before pulling any, so a bad one leaves nothing half-installed
+        if not (isinstance(n, dict) and isinstance(n.get("repo"), str) and REPO_RE.fullmatch(n["repo"])
+                and isinstance(n.get("revision"), str) and SHA_RE.fullmatch(n["revision"])):
+            raise ValueError("bad stdlib manifest entry")
+    for n in nodes.values():
         pull_node(n["repo"], n["revision"], hub)
     _write_lock({"__stdlib__": {"repo": repo, "revision": rev, "version": manifest["version"]}})
     return manifest

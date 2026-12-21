@@ -79,6 +79,27 @@ class Shell(unittest.TestCase):
             self.assertFalse((Path(outside) / "y.txt").exists())
             self.assertEqual((Path(d) / "ok.txt").read_text(), "hi\n")
 
+    def test_harness_refuses_control_characters_and_unparseable_commands(self):
+        with tempfile.TemporaryDirectory() as d:
+            msgs = []
+            p = ("```sh\ntouch pwned\x1b[2K\rls\n```\n"      # ESC and CR in a command: could rewrite the approval prompt
+                 "```file:a\x1b[31m.txt\nhi\n```\n"        # ESC in a path
+                 "```sh\necho 'unbalanced\n```\n")          # shlex cannot parse it
+            self.assertEqual(shell.harness(p, d, lambda q: True, msgs.append), 0)
+            self.assertFalse((Path(d) / "pwned").exists())
+            self.assertEqual(len(msgs), 3)
+            self.assertTrue(all(m.startswith("refused") for m in msgs))
+
+    def test_harness_shows_exact_argv_and_strips_controls_from_what_it_shows(self):
+        with tempfile.TemporaryDirectory() as d:
+            msgs = []
+            self.assertEqual(shell.harness("```sh\necho 'a b'\n```", d, lambda q: True, msgs.append), 1)
+            self.assertEqual(msgs[0], "$ echo 'a b'")
+            msgs.clear()
+            p = "```file:ok.txt\nhi\x1b]0;title\x07there \u202eevil\n```"
+            self.assertEqual(shell.harness(p, d, lambda q: False, msgs.append), 0)   # declined, only displayed
+            self.assertFalse(shell.CTRL.search("".join(msgs)))
+
 
 if __name__ == "__main__":
     unittest.main()

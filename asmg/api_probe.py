@@ -101,11 +101,6 @@ def _probe(say, root):
     return {"capabilities": [{"name": c.name, "weight": c.weight, "paths": c.paths} for c in caps], **res}   # partials stay undecided: no prompt here
 
 
-def _vdirs(node_id):
-    d = library_dir() / node_id
-    return sorted(d.iterdir()) if d.is_dir() else []
-
-
 def _pull(say, repo, revision):
     h = HUB or hub.Hub()
     with _pull_lock:
@@ -117,13 +112,7 @@ def _pull(say, repo, revision):
         d = (library_dir() / node.id / node.version)
         if not d.resolve().is_relative_to(root):
             raise ValueError("node path escapes the library")
-        for v in _vdirs(node.id):   # a remote node must not take over an id that came from somewhere else (latest version wins in list_nodes)
-            try:
-                src = json.loads((v / "provenance.json").read_text()).get("hub", {}).get("repo")
-            except (OSError, ValueError, AttributeError):
-                src = None
-            if src != repo:
-                raise ValueError("node id already provided by another source")
+        hub._check_source(node.id, repo)
         existed = d.exists()
         say("downloading adapter")
         try:

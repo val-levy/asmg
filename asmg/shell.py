@@ -11,6 +11,7 @@ from asmg import router, scheduler, stub
 ACCENT, MUTED, RED = "#ffaf01", "#a0a0a8", "#e51300"  # Anvyl palette, dark variant
 COMMANDS = {"/node": "pick a node for the next instruction only", "/nodes": "library and load state",
             "/probe": "probe a repo", "/lib": "library commands", "/help": "this list", "/quit": "leave"}
+CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")   # terminal controls, zero-width and bidi (keeps \n and \t)
 BLOCK = re.compile(r"```(file:(?P<path>\S+)|sh)\n(?P<body>.*?)```", re.S)
 
 
@@ -28,27 +29,44 @@ def safe_path(cwd, rel) -> Path:
     return cur
 
 
+def clean(s):
+    return CTRL.sub("?", str(s))
+
+
 def harness(proposal, cwd, ask, say):
-    """Show each proposed file edit (as a diff) or command, ask, then apply. Nodes never apply anything."""
+    """Show each proposed file edit (as a diff) or command, ask, then apply. Nodes never apply anything.
+    Proposals are untrusted text: anything shown is stripped of control characters, and a path or command
+    that contains them is refused (an escape sequence could rewrite the prompt the user is answering)."""
     n = 0
     for m in BLOCK.finditer(proposal):
         if m["path"]:
+            if CTRL.search(m["path"]):
+                say("refused: control characters in path")
+                continue
             try:
                 p = safe_path(cwd, m["path"])
             except ValueError as e:
-                say(f"refused: {e}")
+                say(f"refused: {clean(e)}")
                 continue
             old = p.read_text().splitlines(True) if p.is_file() else []
-            say("".join(difflib.unified_diff(old, m["body"].splitlines(True), f"a/{m['path']}", f"b/{m['path']}")))
+            say(clean("".join(difflib.unified_diff(old, m["body"].splitlines(True), f"a/{m['path']}", f"b/{m['path']}"))))
             if ask(f"apply edit to {m['path']}? [y/N] "):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(m["body"])
                 n += 1
         else:
-            say(f"$ {m['body'].strip()}")
+            if CTRL.search(m["body"]):
+                say("refused: control characters in command")
+                continue
+            try:
+                argv = shlex.split(m["body"])
+            except ValueError:
+                say("refused: command does not parse")
+                continue
+            say(f"$ {shlex.join(argv)}")   # exactly what will run
             if ask("run it? [y/N] "):  # ponytail: no sandbox; the permission prompt is the only gate
-                r = subprocess.run(shlex.split(m["body"]), cwd=cwd, capture_output=True, text=True, timeout=60)
-                say(r.stdout + r.stderr)
+                r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=60)
+                say(clean(r.stdout + r.stderr))
                 n += 1
     return n
 
