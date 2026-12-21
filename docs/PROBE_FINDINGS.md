@@ -45,6 +45,17 @@ Cost (OpenRouter, real): Sonnet 5.5 about $0.054/probe, Haiku 5.5 about $0.003/p
 
 Pilot: 20 repos (one per language, MIT, 300-3000 stars, recently updated) probed with Haiku for $0.061 total, 0 failures, 0 invented-path drops.
 
+**Haiku reasoning on vs off** (10 repos, logged v4 prompts resent; names fuzzy-matched at difflib >= 0.6, so absolute numbers are low and only the comparison means anything):
+
+| | name match | top-3 overlap | cost | seconds |
+|---|---|---|---|---|
+| on, rerun vs logged row | 0.44 | 0.47 | $0.0030 | 12.2 |
+| off vs logged row | 0.30 | 0.30 | $0.0025 | 7.1 |
+
+**Correction:** the 0.44/0.30 above came from a crude `difflib` name matcher and understate agreement. The matcher is now an LLM judge (`asmg/probe_match.py`; the first version scrambled mappings when both lists used bare 0-based indices, so items are tagged A1/B1 and the judge answers with an object). Judge result, Haiku vs Sonnet on 9 repos: Haiku's capabilities found in Sonnet's 0.97, Sonnet's in Haiku's 0.82, mean weight error 0.08, distillable error 0.11, top-3 overlap 0.81. I read all ~60 pairs by eye: nearly all sensible, a couple loose (good_job "concurrency_code_review" -> "Sorbet-typed Ruby library code"). The reasoning on/off comparison above has not been redone with the judge.
+
+Off saves about 18% and runs 1.7x faster but agrees less with the on-labels. Rerunning on vs on is already noisy, so a single label is a weak target. Decision: reasoning stays ON for training labels (the saving is under $0.001 per probe). `reasoning=False` stays available in `Backend.complete`.
+
 ## Mistakes worth remembering
 
 - A symlink in a cloned repo could have sent a local file to the API. Census now skips symlinks.
@@ -59,4 +70,3 @@ Pilot: 20 repos (one per language, MIT, 300-3000 stars, recently updated) probed
 - Does Haiku-labeled data train as good a student as Sonnet-labeled? Needs a student run, not agreement metrics.
 - Larger stratified repo list (several per language and domain, throttled GitHub search).
 - Agentic probe (read-only tools, logged trajectories): deferred until the static version is measured.
-- Haiku with reasoning off.
