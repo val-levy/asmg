@@ -1,0 +1,21 @@
+# stratified pilot: 1 per language, MIT, 300-3000 stars, updated after 2026-06-01, size<30MB, not archived.
+thewh1teagle/kokoro-onnx
+altsem/gitu
+bootdotdev/bootdev
+cawa-93/vite-electron-builder
+RikkaApps/Shizuku-API
+richgel999/miniz
+mrexodia/TitanHide
+bensheldon/good_job
+laravel/sanctum
+MacPaw/OpenAI
+MikeOrtiz/TouchImageView
+microsoft/AttackSurfaceAnalyzer
+sakai135/wsl-vpnkit
+singerdmx/flutter-quill
+AndrewGuenther/fck-nat
+loveunk/deep-learning-llm-agent-notes
+Velir/dbt-ga4
+nvim-tree/nvim-web-devicons
+edgurgel/httpoison
+airbnb/swift
